@@ -1,0 +1,23 @@
+<DrawingImage xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <DrawingImage.Drawing>
+    <DrawingGroup>
+      <GeometryDrawing>
+        <GeometryDrawing.Geometry>
+          <RectangleGeometry Rect="0,0,64,64" RadiusX="16" RadiusY="16"/>
+        </GeometryDrawing.Geometry>
+        <GeometryDrawing.Brush>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0.7,1">
+            <GradientStop Color="#478BFF" Offset="0"/>
+            <GradientStop Color="#2042CA" Offset="1"/>
+          </LinearGradientBrush>
+        </GeometryDrawing.Brush>
+      </GeometryDrawing>
+      <GeometryDrawing Geometry="M 9,35 L 18,35 26,15 37,49 45,29 55,29">
+        <GeometryDrawing.Pen>
+          <Pen Brush="White" Thickness="6" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+        </GeometryDrawing.Pen>
+      </GeometryDrawing>
+      <GeometryDrawing Brush="#48F4CD" Geometry="M 50,29 A 5,5 0 1 0 60,29 A 5,5 0 1 0 50,29"/>
+    </DrawingGroup>
+  </DrawingImage.Drawing>
+</DrawingImage>

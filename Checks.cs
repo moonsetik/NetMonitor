@@ -1,0 +1,99 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows.Controls;
+using PdfSharp.Pdf.IO;
+
+namespace NetMonitor;
+
+internal static class Checks
+{
+    // Exercise only a new, unused path. Never accept a user-provided program here.
+    public static int CheckPolicies()
+    {
+        var target = Path.Combine(Path.GetTempPath(), $"NetMonitor-{Guid.NewGuid():N}.exe");
+        using var log = new StreamWriter(new FileStream(Path.Combine(Path.GetTempPath(),
+            $"NetMonitor-rules-{Environment.ProcessId}.txt"),FileMode.CreateNew,FileAccess.Write)) { AutoFlush = true };
+        log.WriteLine(target);
+        try
+        {
+            try
+            {
+                foreach (int level in new[] { 1,2,3 })
+                {
+                    WindowsTools.Apply(target,level).GetAwaiter().GetResult();
+                    var policies = WindowsTools.Rules().GetAwaiter().GetResult();
+                    if (!policies.TryGetValue(target,out int actual) || actual != level)
+                        throw new InvalidOperationException($"Expected {level}, got {actual}");
+                    log.WriteLine($"OK {level}");
+                }
+            }
+            finally
+            {
+                WindowsTools.Apply(target,0).GetAwaiter().GetResult();
+                if (WindowsTools.Rules().GetAwaiter().GetResult().ContainsKey(target))
+                    throw new InvalidOperationException("Не удалось удалить тестовое правило.");
+                log.WriteLine("Cleanup OK");
+            }
+            return 0;
+        } catch (Exception ex) { log.WriteLine(ex); return 1; }
+    }
+
+    public static int Run()
+    {
+        try {
+            using var t = new Traffic();
+            t.Count(Environment.ProcessId,1000,true);
+            t.Count(Environment.ProcessId,512,false);
+            t.Count(Environment.ProcessId,1000,true);
+            var row = t.Sample().Single();
+            if(row.Received!="2 КБ" || row.Up!=512 || row.Total!=2512 || t.Sample().Single().Rx!=0) return 2;
+            var sample = new Usage("test","",1_000_000_000,0,1000,1_000_000);
+            if(sample.Received!="1 ГБ" || sample.Download!="1 КБ/с" || sample.Upload!="1 МБ/с") return 5;
+            var window = new MainWindow();
+            if (window.Icon == null) return 6;
+            window.Measure(new System.Windows.Size(1100,770));
+            window.Arrange(new System.Windows.Rect(0,0,1100,770));
+            window.VerifySorting();
+            var rows = Enumerable.Range(1,65).Select(i=>row with { Name = $"Тестовое приложение {i}.exe" }).ToArray();
+            using var stream = new MemoryStream();
+            Report.Save(stream,DateTime.Now,rows);
+            stream.Position=0;
+            using var pdf = PdfReader.Open(stream,PdfDocumentOpenMode.Import);
+            if(pdf.PageCount!=3) return 3;
+            if(WindowsTools.Connections().GetAwaiter().GetResult().Length==0) return 4;
+            WindowsTools.Rules().GetAwaiter().GetResult();
+            if (Microsoft.Diagnostics.Tracing.Session.TraceEventSession.IsElevated() == true)
+            {
+                using var live = new Traffic();
+                live.Start();
+                System.Threading.Thread.Sleep(500);
+                if (live.Error != null) throw new InvalidOperationException(live.Error);
+            }
+            return 0;
+        } catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+}
+
+public partial class MainWindow
+{
+    internal void VerifySorting()
+    {
+        rows = [new("A","",950,2048,123,4096),new("B","",1048576,42,321,1)];
+        RefreshTable();
+        foreach (var column in Apps.Columns.Where(c => c.CanUserSort))
+        {
+            var property = typeof(Usage).GetProperty(column.SortMemberPath)!;
+            for (int i=0;i<2;i++)
+            {
+                SortApps(Apps,new DataGridSortingEventArgs(column));
+                RefreshTable();
+                long first = (long)property.GetValue(Apps.Items[0])!;
+                long last = (long)property.GetValue(Apps.Items[1])!;
+                if ((first < last) != (i == 1) || column.SortDirection == null)
+                    throw new InvalidOperationException(column.SortMemberPath);
+            }
+        }
+    }
+}
+

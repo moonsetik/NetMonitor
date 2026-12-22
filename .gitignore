@@ -1,0 +1,14 @@
+.sdk/
+.vs/
+bin/
+obj/
+dist/
+dotnet-install.ps1
+*.user
+*.suo
+*.pdb
+*.log
+*.previous
+.idea/
+TestResults/
+artifacts/
