@@ -24,12 +24,13 @@ internal static class WindowsTools
         using var process = Process.Start(info)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45)); }
+        catch (TimeoutException) { if (!process.HasExited) process.Kill(); throw; }
         if (process.ExitCode != 0)
         {
             string details = (await errors).Trim();
             throw new InvalidOperationException(details.Length > 0 ? details :
-                $"{Path.GetFileName(file)} завершился с кодом {process.ExitCode}.");
+                (Lang.English ? $"{Path.GetFileName(file)} exited with code {process.ExitCode}." : $"{Path.GetFileName(file)} завершился с кодом {process.ExitCode}."));
         }
         return await output;
     }
@@ -87,7 +88,32 @@ internal static class WindowsTools
 
     public static async Task Apply(string path, int level)
     {
-        if (!Path.IsPathFullyQualified(path) || level is < 0 or > 3) throw new ArgumentException("Недопустимое правило");
+        var previous = (await Rules()).GetValueOrDefault(path);
+        try
+        {
+            await SetRule(path,level);
+            if ((await Rules()).GetValueOrDefault(path) != level)
+                throw new InvalidOperationException(Lang.Pick("Windows не подтвердила применение правила.","Windows did not confirm the policy."));
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                await SetRule(path,previous);
+                if ((await Rules()).GetValueOrDefault(path) != previous)
+                    throw new InvalidOperationException(Lang.Pick("Восстановление не подтверждено.","Restore could not be verified."));
+            }
+            catch (Exception rollback)
+            {
+                throw new InvalidOperationException((Lang.English ? $"Check Windows rules. {error.Message}\n{rollback.Message}" : $"Проверьте правила Windows. {error.Message}\n{rollback.Message}"), error);
+            }
+            throw new InvalidOperationException(Lang.Pick("Предыдущий режим восстановлен. ","Previous mode restored. ") + error.Message,error);
+        }
+    }
+
+    static async Task SetRule(string path, int level)
+    {
+        if (!Path.IsPathFullyQualified(path) || level is < 0 or > 3) throw new ArgumentException(Lang.Pick("Недопустимое правило","Invalid policy"));
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
         var data = Convert.ToBase64String(Encoding.Unicode.GetBytes(path));
         await PowerShell($$"""

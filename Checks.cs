@@ -42,6 +42,7 @@ internal static class Checks
     public static int Run()
     {
         try {
+            Lang.English = false;
             using var t = new Traffic();
             t.Count(Environment.ProcessId,1000,true);
             t.Count(Environment.ProcessId,512,false);
@@ -50,11 +51,24 @@ internal static class Checks
             if(row.Received!="2 КБ" || row.Up!=512 || row.Total!=2512 || t.Sample().Single().Rx!=0) return 2;
             var sample = new Usage("test","",1_000_000_000,0,1000,1_000_000);
             if(sample.Received!="1 ГБ" || sample.Download!="1 КБ/с" || sample.Upload!="1 МБ/с") return 5;
+            var ip = System.Net.IPAddress.Parse("192.168.2.4");
+            var remote = System.Net.IPAddress.Parse("1.1.1.1");
+            using var filtered = new Traffic { Addresses = [ip] };
+            filtered.Count(Environment.ProcessId,100,true,remote,ip);
+            filtered.Count(Environment.ProcessId,200,true,ip,remote);
+            filtered.Count(Environment.ProcessId,400,false,ip,ip);
+            var totals = filtered.Sample().Single();
+            if (totals.Total != 500 || totals.Local != 400 || !Traffic.IsLocal(System.Net.IPAddress.IPv6Loopback)) return 7;
             var window = new MainWindow();
             if (window.Icon == null) return 6;
             window.Measure(new System.Windows.Size(1100,770));
             window.Arrange(new System.Windows.Rect(0,0,1100,770));
             window.VerifySorting();
+            Lang.English = true;
+            var english = new MainWindow();
+            if (english.Period.Items[0] is not ComboBoxItem period || !Equals(period.Content,"1 min")) return 8;
+            english.VerifySorting();
+            Lang.English = false;
             var rows = Enumerable.Range(1,65).Select(i=>row with { Name = $"Тестовое приложение {i}.exe" }).ToArray();
             using var stream = new MemoryStream();
             Report.Save(stream,DateTime.Now,rows);
@@ -77,9 +91,44 @@ internal static class Checks
 
 public partial class MainWindow
 {
+    bool DesktopCheck { get; init; }
+
+    async System.Threading.Tasks.Task CheckDesktop()
+    {
+        int exit = 0;
+        try
+        {
+            await System.Threading.Tasks.Task.Delay(1500);
+            if (!loadedRules || failure != null || traffic.Error != null || tray?.Visible != true) exit = 10;
+            foreach (var tab in new[]{1,2,0})
+            {
+                Navigate(Nav.Children[tab],new System.Windows.RoutedEventArgs());
+                await System.Threading.Tasks.Task.Delay(1000);
+            }
+            if (connections.Length == 0 || history.Count < 3) exit = 11;
+            Hide();
+            RestoreWindow();
+            if (!IsVisible) exit = 12;
+        }
+        catch (Exception ex) { Log(ex.Message); exit = 13; }
+        System.Windows.Application.Current.Shutdown(exit);
+    }
+
     internal void VerifySorting()
     {
+        sortBy = nameof(Usage.Total);
+        ascending = false;
         rows = [new("A","",950,2048,123,4096),new("B","",1048576,42,321,1)];
+        RefreshTable();
+        Record(DateTime.Now,rows);
+        Query.Text="b";
+        RefreshTable();
+        if (visible.Count!=1 || visible[0].Name!="B") throw new InvalidOperationException("Filter");
+        Apps.SelectedIndex = 0;
+        FocusApp.IsChecked = true;
+        Draw();
+        if (GraphTitle.Text!="B" || Total.Text!=rows[1].Volume) throw new InvalidOperationException("Chart");
+        Query.Clear();
         RefreshTable();
         foreach (var column in Apps.Columns.Where(c => c.CanUserSort))
         {
@@ -96,4 +145,3 @@ public partial class MainWindow
         }
     }
 }
-

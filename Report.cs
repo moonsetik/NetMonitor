@@ -13,7 +13,7 @@ internal static class Report
     public static void Save(System.IO.Stream path, DateTime start, Usage[] rows)
     {
         using var pdf = new PdfDocument();
-        pdf.Info.Title = "NetMonitor — статистика сеанса";
+        pdf.Info.Title = Lang.Pick("NetMonitor — статистика сеанса","NetMonitor — session statistics");
         var normal = new XFont("Arial",10);
         var title = new XFont("Arial",18,XFontStyleEx.Bold);
         var end = DateTime.Now;
@@ -23,9 +23,9 @@ internal static class Report
             var page = pdf.AddPage();
             page.Size = PdfSharp.PageSize.A4;
             using var g = XGraphics.FromPdfPage(page);
-            g.DrawString("NetMonitor   /   Статистика сеанса",title,XBrushes.RoyalBlue,36,52);
+            g.DrawString(Lang.Pick("NetMonitor   /   Статистика сеанса","NetMonitor   /   Session statistics"),title,XBrushes.RoyalBlue,36,52);
             g.DrawString($"{start:g}  —  {end:g}",normal,XBrushes.Black,36,78);
-            g.DrawString($"Получено: {Usage.Format(rows.Sum(x=>x.Down))}     Отправлено: {Usage.Format(rows.Sum(x=>x.Up))}     Всего: {Usage.Format(rows.Sum(x=>x.Total))}",normal,XBrushes.Black,36,100);
+            g.DrawString((Lang.English ? $"Received: {Usage.Format(rows.Sum(x=>x.Down))}     Sent: {Usage.Format(rows.Sum(x=>x.Up))}     Total: {Usage.Format(rows.Sum(x=>x.Total))}" : $"Получено: {Usage.Format(rows.Sum(x=>x.Down))}     Отправлено: {Usage.Format(rows.Sum(x=>x.Up))}     Всего: {Usage.Format(rows.Sum(x=>x.Total))}"),normal,XBrushes.Black,36,100);
             int y = 135;
             void Line(string name,string down,string up,string sum)
             {
@@ -36,14 +36,14 @@ internal static class Report
                 g.DrawLine(XPens.LightGray,36,y+6,560,y+6);
                 y += 19;
             }
-            Line("Приложение","Получено","Отправлено","Всего");
+            Line(Lang.Pick("Приложение","Application"),Lang.Pick("Получено","Received"),Lang.Pick("Отправлено","Sent"),Lang.Pick("Всего","Total"));
             foreach(var r in rows.Skip(i*32).Take(32))
             {
                 string name = r.Name;
                 while(g.MeasureString(name,normal).Width>205) name = name[..^2]+"…";
                 Line(name,r.Received,r.Sent,Usage.Format(r.Total));
             }
-            g.DrawString($"TCP и UDP, включая локальную сеть     •     {i+1} / {pages}",normal,XBrushes.Gray,36,800);
+            g.DrawString((Lang.English ? $"TCP and UDP, including LAN     •     {i+1} / {pages}" : $"TCP и UDP, включая локальную сеть     •     {i+1} / {pages}"),normal,XBrushes.Gray,36,800);
         }
         pdf.Save(path);
     }

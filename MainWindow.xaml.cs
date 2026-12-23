@@ -19,11 +19,10 @@ public partial class MainWindow : Window
 {
     const string Prefs = @"HKEY_CURRENT_USER\Software\NetMonitor";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    readonly Traffic traffic = new();
+    Traffic traffic = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly DateTime started = DateTime.Now;
+    DateTime started = DateTime.Now;
     readonly Dictionary<string,long> quotas = new();
-    readonly Queue<(DateTime time,long down,long up)> history = new();
     Dictionary<string,int> rules = new(StringComparer.OrdinalIgnoreCase);
     Usage[] rows = [];
     bool refreshing, busy, loadedRules, updatingLinks;
@@ -34,6 +33,7 @@ public partial class MainWindow : Window
     public static int Main(string[] args)
     {
         var app = new Application();
+        if (args.Contains("--check-desktop")) return app.Run(new MainWindow { DesktopCheck = true });
         if (args.Contains("--check")) return Checks.Run();
         if (args.Contains("--check-policies")) return Checks.CheckPolicies();
         if (args.Contains("--check-live")) return LiveCheck.Run(args.Contains("--quic"));
@@ -44,7 +44,7 @@ public partial class MainWindow : Window
             return 0;
         }
         using var mutex = new System.Threading.Mutex(true,@"Local\NetMonitor-9FD5801D",out bool first);
-        if (!first) { MessageBox.Show("NetMonitor уже запущен."); return 0; }
+        if (!first) { MessageBox.Show(Lang.Pick("NetMonitor уже запущен.","NetMonitor is already running.")); return 0; }
         return app.Run(new MainWindow());
     }
 
@@ -53,23 +53,28 @@ public partial class MainWindow : Window
         InitializeComponent();
         Dark.IsChecked = Registry.GetValue(Prefs,"Dark",0) is 1;
         Startup.IsChecked = Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"NetMonitor",null) != null;
+        InitializeDashboard();
+        ClearPolicies.IsEnabled = false;
         Theme();
         Actions.IsEnabled = false;
         timer.Tick += (_,_) => Tick();
         Loaded += async (_,_) => {
-            try { traffic.Start(); }
-            catch(Exception ex) { failure = ex.Message; }
+            StartDesktop();
+            StartCapture();
             Tick();
             timer.Start();
             await ReadRules();
+            if (DesktopCheck) await CheckDesktop();
         };
-        Closed += (_,_) => { timer.Stop(); traffic.Dispose(); };
-        Closing += (_,e) => { if(busy) { e.Cancel = true; MessageBox.Show("Дождитесь применения правила."); } };
+        Closed += (_,_) => { timer.Stop(); StopDesktop(); traffic.Dispose(); };
+        Closing += (_,e) => { if(busy) { e.Cancel = true; MessageBox.Show(Lang.Pick("Дождитесь применения правила.","Please wait until the policy is applied.")); } };
     }
 
     void Theme()
     {
-        bool dark = Dark.IsChecked == true;
+        Dark.IsEnabled = SystemTheme.IsChecked != true;
+        bool dark = Dark.IsEnabled ? Dark.IsChecked == true : Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is 0;
         string[] keys = ["Bg","Panel","Soft","Ink","Muted","Blue","Green"];
         string[] palette = dark
           ? ["#10141D","#1A202C","#293344","#F1F5FF","#ACB9CF","#7FAAFF","#47D6BB"]
@@ -81,7 +86,13 @@ public partial class MainWindow : Window
     void Preferences(object sender,RoutedEventArgs e)
     {
         try {
-            if (sender == Dark) { Theme(); Registry.SetValue(Prefs,"Dark",Dark.IsChecked == true ? 1 : 0); }
+            if (sender is CheckBox setting && sender != Startup)
+            {
+                Registry.SetValue(Prefs,setting.Name,setting.IsChecked == true ? 1 : 0);
+                Usage.Bits = UseBits.IsChecked == true;
+                Theme();
+                forceRefresh = true;
+            }
             else {
                 using var key = Registry.CurrentUser.CreateSubKey(RunKey);
                 if (Startup.IsChecked == true) key.SetValue("NetMonitor","\""+Environment.ProcessPath+"\"");
@@ -102,60 +113,37 @@ public partial class MainWindow : Window
         for(int i=0;i<3;i++) pages[i].Visibility = sender == Nav.Children[i] ? Visibility.Visible : Visibility.Collapsed;
         Highlight();
         if (Sockets.IsVisible) UpdateLinks();
-        if (Overview.IsVisible) Draw();
+        if (Overview.IsVisible) { RefreshTable(); Draw(); }
     }
 
     async void UpdateLinks()
     {
         if (updatingLinks) return;
         updatingLinks = true;
-        try { Links.ItemsSource = await Task.Run(WindowsTools.Connections); }
+        try { connections = await Task.Run(WindowsTools.Connections); FilterLinks(); }
         catch(Exception ex) { Links.ItemsSource = null; Status.Text = ex.Message; }
         finally { nextUpdate = DateTime.Now.AddSeconds(3); updatingLinks = false; }
     }
 
     void Tick()
     {
+        RecoverCapture();
         var live = traffic.Sample();
         var now = DateTime.Now;
-        long rx = live.Sum(x=>x.Rx), tx = live.Sum(x=>x.Tx);
-        Rx.Text = Usage.Format(rx)+"/с";
-        Tx.Text = Usage.Format(tx)+"/с";
-        Total.Text = Usage.Format(live.Sum(x=>x.Total));
-        Duration.Text = "Сеанс   " + (now-started).ToString(@"d\.hh\:mm\:ss");
-        Status.Text = (failure ?? traffic.Error) is string error ? "Сбор остановлен · " + error :
-            busy ? "Применяю правило…" : "●  Мониторинг активен";
+        Record(now,live);
+        Duration.Text = Lang.Pick("Сеанс   ","Session   ") + (now-started).ToString(@"d\.hh\:mm\:ss");
+        Status.Text = (failure ?? traffic.Error) is string error ? Lang.Pick("Сбор остановлен · ","Monitoring stopped · ") + error :
+            busy ? Lang.Pick("Применяю правило…","Applying policy…") : lost > 0 ? (Lang.English ? $"ETW events lost: {lost}" : $"Пропущено событий ETW: {lost}") : Lang.Pick("●  Мониторинг активен","●  Monitoring active");
         Status.ToolTip = Status.Text;
-        history.Enqueue((now,rx,tx));
-        while(history.Count > 1 && (now-history.Peek().time).TotalSeconds > 60) history.Dequeue();
-        if(Overview.IsVisible) Draw();
-        if(Sockets.IsVisible && now >= nextUpdate) UpdateLinks();
         rows = live;
-        RefreshTable();
+        if (Overview.IsVisible && IsVisible && WindowState != WindowState.Minimized) { RefreshTable(); Draw(); }
+        if(Sockets.IsVisible && now >= nextUpdate) UpdateLinks();
         var alerts = live.Where(x => quotas.TryGetValue(x.Key,out var max) && x.Total >= max).ToArray();
         foreach(var r in alerts) {
             quotas.Remove(r.Key);
             if ((Apps.SelectedItem as Usage)?.Key == r.Key) Quota.Clear();
         }
-        if(alerts.Length > 0) MessageBox.Show(this,string.Join("\n",alerts.Select(x=>x.Name+" — "+Usage.Format(x.Total))),"Достигнут лимит трафика");
-    }
-
-    void Draw()
-    {
-        Plot.Children.Clear();
-        if(history.Count == 0) return;
-        var w = Plot.ActualWidth;
-        var h = Plot.ActualHeight;
-        var top = Math.Max(1000,history.Max(x=>Math.Max(x.down,x.up)));
-        Scale.Text = "Верхняя граница   "+Usage.Format(top)+"/с";
-        for(int i=0;i<=4;i++) Plot.Children.Add(new Line { X2=w,Y1=i*(h-2)/4+1,Y2=i*(h-2)/4+1,Stroke=(Brush)Resources["Soft"] });
-        var end = history.Last().time;
-        foreach(bool down in new[]{true,false})
-        {
-            var curve = new Polyline { Stroke=(Brush)Resources[down?"Blue":"Green"], StrokeThickness=2.4, StrokeLineJoin=PenLineJoin.Round };
-            foreach(var s in history) curve.Points.Add(new Point(w*(1-(end-s.time).TotalSeconds/60),h-3-(h-6)*(down?s.down:s.up)/top));
-            Plot.Children.Add(curve);
-        }
+        if(alerts.Length > 0) Notify(Lang.Pick("Достигнут лимит трафика","Usage threshold reached"),string.Join("\n",alerts.Select(x=>x.Name+" — "+Usage.Format(x.Total))));
     }
 
     string sortBy = nameof(Usage.Total);
@@ -166,6 +154,11 @@ public partial class MainWindow : Window
         e.Handled = true;
         ascending = sortBy == e.Column.SortMemberPath && !ascending;
         sortBy = e.Column.SortMemberPath;
+        if (IsLoaded)
+        {
+            Registry.SetValue(Prefs,"Sort",sortBy);
+            Registry.SetValue(Prefs,"Ascending",ascending ? 1 : 0);
+        }
         RefreshTable();
     }
 
@@ -175,8 +168,16 @@ public partial class MainWindow : Window
         refreshing = true;
         var all = rows.Concat(rules.Keys.Where(p=>!rows.Any(x=>StringComparer.OrdinalIgnoreCase.Equals(x.Path,p)))
             .Select(p=>new Usage(System.IO.Path.GetFileName(p),p,0,0,0,0))).ToArray();
-        string[] modes = ["Без лимита","↑ 5 Мбит/с","↑ 1 Мбит/с","Блокировка"];
-        foreach(var r in all) r.Mode = loadedRules ? modes[rules.GetValueOrDefault(r.Path)] : "—";
+        string[] modes = [Lang.Pick("Без лимита","Unlimited"),Lang.Pick("↑ 5 Мбит/с","↑ 5 Mbps"),Lang.Pick("↑ 1 Мбит/с","↑ 1 Mbps"),Lang.Pick("Блокировка","Blocked")];
+        long total = rows.Sum(r=>r.Total);
+        all = all.Where(r=>r.Name.Contains(Query.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)
+            && (ActiveOnly.IsChecked != true || r.Rx > 0 || r.Tx > 0)).ToArray();
+        foreach(var r in all)
+        {
+            r.Mode = loadedRules ? modes[rules.GetValueOrDefault(r.Path)] : "—";
+            r.Share = total == 0 ? "—" : $"{100d*r.Total/total:0.#}%";
+            r.Icon = IconFor(r.Path);
+        }
         var scroll = Apps.Template?.FindName("DG_ScrollViewer",Apps) as ScrollViewer;
         double offset = scroll?.VerticalOffset ?? 0;
         long Value(Usage r) => sortBy switch {
@@ -184,25 +185,32 @@ public partial class MainWindow : Window
             nameof(Usage.Down) => r.Down, nameof(Usage.Up) => r.Up,
             _ => r.Total
         };
-        Apps.ItemsSource = (ascending ? all.OrderBy(Value) : all.OrderByDescending(Value))
+        var sorted = (ascending ? all.OrderBy(Value) : all.OrderByDescending(Value))
             .ThenBy(r => r.Name).ToArray();
+        for(int i=0;i<sorted.Length;i++)
+        {
+            if(i>=visible.Count) visible.Add(sorted[i]);
+            else if(forceRefresh || visible[i]!=sorted[i]) visible[i]=sorted[i];
+        }
+        while(visible.Count > sorted.Length) visible.RemoveAt(visible.Count-1);
+        forceRefresh = false;
         foreach (var column in Apps.Columns)
             column.SortDirection = column.SortMemberPath != sortBy ? null :
                 ascending ? ListSortDirection.Ascending : ListSortDirection.Descending;
-        Apps.SelectedItem = all.FirstOrDefault(x=>x.Key==key);
+        Apps.SelectedItem = visible.FirstOrDefault(x=>x.Key==key);
         if (offset > 0) scroll?.ScrollToVerticalOffset(offset);
         refreshing = false;
         if(Apps.SelectedItem == null) Selection();
     }
 
-    void Selected(object sender, SelectionChangedEventArgs e) { if(!refreshing) Selection(); }
+    void Selected(object sender, SelectionChangedEventArgs e) { if(!refreshing) { Selection(); Draw(); } }
 
     void Selection()
     {
         var row = Apps.SelectedItem as Usage;
         Actions.IsEnabled = row != null && !busy;
-        PathLabel.Text = row == null ? "Выберите приложение для настройки лимитов" :
-            row.Path.Length > 0 ? row.Path : "Путь недоступен. Можно задать уведомление.";
+        PathLabel.Text = row == null ? Lang.Pick("Выберите приложение для настройки лимитов","Select an application to configure limits") :
+            row.Path.Length > 0 ? row.Path : Lang.Pick("Путь недоступен. Можно задать уведомление.","Path unavailable. Alerts are still available.");
         PathLabel.ToolTip = PathLabel.Text;
         Level.SelectedIndex = rules.GetValueOrDefault(row?.Path ?? "");
         Level.IsEnabled = loadedRules && row?.Path.Length > 0;
@@ -215,14 +223,16 @@ public partial class MainWindow : Window
         if(Apps.SelectedItem is not Usage row) return;
         if(string.IsNullOrWhiteSpace(Quota.Text)) quotas.Remove(row.Key);
         else if(int.TryParse(Quota.Text,out int mb) && mb>0) quotas[row.Key] = mb*1_000_000L;
-        else { MessageBox.Show("Введите целое положительное число МБ."); return; }
-        MessageBox.Show("Порог уведомления сохранён на текущий сеанс.");
+        else { MessageBox.Show(Lang.Pick("Введите целое положительное число МБ.","Enter a positive whole number of MB.")); return; }
+        Notify("NetMonitor",Lang.Pick("Порог уведомления сохранён на текущий сеанс.","Alert saved for this session."));
     }
 
     async Task ReadRules()
     {
         try { rules = await WindowsTools.Rules(); loadedRules = true; }
-        catch(Exception ex) { loadedRules = false; MessageBox.Show("Не удалось прочитать правила Windows.\n"+ex.Message); }
+        catch(Exception ex) { loadedRules = false; MessageBox.Show(Lang.Pick("Не удалось прочитать правила Windows.\n","Could not read Windows policies.\n")+ex.Message); }
+        ClearPolicies.IsEnabled = loadedRules && rules.Count > 0;
+        forceRefresh = true;
         RefreshTable();
         Selection();
     }
@@ -231,12 +241,12 @@ public partial class MainWindow : Window
     {
         if(Apps.SelectedItem is not Usage row || !loadedRules || busy) return;
         int level = Level.SelectedIndex;
-        if(MessageBox.Show(this,$"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nПравило действует для всех пользователей и после выхода из NetMonitor. Блокировка включает локальную сеть. Применить?",
-            "Изменение правил Windows",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+        if(MessageBox.Show(this,(Lang.English ? $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nThis policy applies to all users and persists after exit. Blocking includes LAN traffic. Apply?" : $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nПравило действует для всех пользователей и после выхода из NetMonitor. Блокировка включает локальную сеть. Применить?"),
+            Lang.Pick("Изменение правил Windows","Windows policies"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         busy = true;
         Actions.IsEnabled = false;
         try { await WindowsTools.Apply(row.Path,level); }
-        catch(Exception ex) { MessageBox.Show("Возможна частичная смена правила.\n"+ex.Message); }
+        catch(Exception ex) { Log(ex.Message); MessageBox.Show(ex.Message); }
         finally { await ReadRules(); busy = false; Selection(); }
     }
 

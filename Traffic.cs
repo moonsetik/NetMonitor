@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Diagnostics.Tracing.Parsers;
@@ -13,15 +15,20 @@ internal record Usage(string Name, string Path, long Down, long Up, long Rx, lon
 {
     public long Total => Down + Up;
     public string Volume => Format(Total);
-    public string Mode { get; set; } = "Без лимита";
+    public string Mode { get; set; } = Lang.Pick("Без лимита","Unlimited");
     public string Key => Path.Length > 0 ? Path : Name;
     public string Received => Format(Down);
     public string Sent => Format(Up);
-    public string Download => Format(Rx) + "/с";
-    public string Upload => Format(Tx) + "/с";
+    public long Local { get; init; }
+    public string Share { get; set; } = "";
+    public System.Windows.Media.ImageSource? Icon { get; set; }
+    public static bool Bits { get; set; }
+    public static string Rate(long bytes) => Bits ? (Lang.English ? $"{bytes / 125000d:0.###} Mbps" : $"{bytes / 125000d:0.###} Мбит/с") : Format(bytes) + Lang.Pick("/с","/s");
+    public string Download => Rate(Rx);
+    public string Upload => Rate(Tx);
     public static string Format(long bytes)
     {
-        string[] units = ["Б","КБ","МБ","ГБ","ТБ","ПБ","ЭБ"];
+        string[] units = [Lang.Pick("Б","B"),Lang.Pick("КБ","KB"),Lang.Pick("МБ","MB"),Lang.Pick("ГБ","GB"),Lang.Pick("ТБ","TB"),Lang.Pick("ПБ","PB"),Lang.Pick("ЭБ","EB")];
         double value = bytes;
         int i = 0;
         while (value >= 1000 && i < units.Length-1) { value /= 1000; i++; }
@@ -34,7 +41,7 @@ internal sealed class Traffic : IDisposable
     sealed class Counter(string name, string path)
     {
         public readonly string Name = name, Path = path;
-        public long Down, Up, LastDown, LastUp;
+        public long Down, Up, LastDown, LastUp, Local;
     }
 
     readonly Dictionary<int, Counter> processes = new();
@@ -44,8 +51,13 @@ internal sealed class Traffic : IDisposable
     TraceEventSession? session;
     public volatile string? Error;
 
+    public HashSet<IPAddress>? Addresses { get; init; }
+    public int Lost => session?.EventsLost ?? 0;
     public void Start()
     {
+        session?.Dispose();
+        processes.Clear();
+        Error = null;
         session = new TraceEventSession("NetMonitor-" + Environment.ProcessId);
         // Accessing Source starts the session, so the kernel provider must come first.
         session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP | KernelTraceEventParser.Keywords.Process);
@@ -53,23 +65,25 @@ internal sealed class Traffic : IDisposable
         var k = source.Kernel;
         k.ProcessStart += e => processes.Remove(e.ProcessID);
         k.ProcessStop += e => processes.Remove(e.ProcessID);
-        k.TcpIpRecv += e => Count(e.ProcessID, e.size, true);
-        k.TcpIpSend += e => Count(e.ProcessID, e.size, false);
-        k.UdpIpRecv += e => Count(e.ProcessID, e.size, true);
-        k.UdpIpSend += e => Count(e.ProcessID, e.size, false);
-        k.TcpIpRecvIPV6 += e => Count(e.ProcessID, e.size, true);
-        k.TcpIpSendIPV6 += e => Count(e.ProcessID, e.size, false);
-        k.UdpIpRecvIPV6 += e => Count(e.ProcessID, e.size, true);
-        k.UdpIpSendIPV6 += e => Count(e.ProcessID, e.size, false);
+        k.TcpIpRecv += e => Count(e.ProcessID, e.size, true, e.saddr, e.daddr);
+        k.TcpIpSend += e => Count(e.ProcessID, e.size, false, e.saddr, e.daddr);
+        k.UdpIpRecv += e => Count(e.ProcessID, e.size, true, e.saddr, e.daddr);
+        k.UdpIpSend += e => Count(e.ProcessID, e.size, false, e.saddr, e.daddr);
+        k.TcpIpRecvIPV6 += e => Count(e.ProcessID, e.size, true, e.saddr, e.daddr);
+        k.TcpIpSendIPV6 += e => Count(e.ProcessID, e.size, false, e.saddr, e.daddr);
+        k.UdpIpRecvIPV6 += e => Count(e.ProcessID, e.size, true, e.saddr, e.daddr);
+        k.UdpIpSendIPV6 += e => Count(e.ProcessID, e.size, false, e.saddr, e.daddr);
         timer.Restart();
+        var owner = session;
         Task.Run(() => {
-            try { source.Process(); Error = "Сбор событий завершён"; }
-            catch (Exception ex) { Error = ex.Message; }
+            try { source.Process(); if (owner == session) Error = Lang.Pick("Сбор событий завершён","Event capture stopped"); }
+            catch (Exception ex) { if (owner == session) Error = ex.Message; }
         });
     }
 
-    internal void Count(int pid, int size, bool incoming)
+    internal void Count(int pid, int size, bool incoming, IPAddress? source = null, IPAddress? destination = null)
     {
+        if (Addresses != null && !Addresses.Contains((incoming ? destination : source)!)) return;
         if (size <= 0) return;
         if (!processes.TryGetValue(pid, out var c))
         {
@@ -87,8 +101,21 @@ internal sealed class Traffic : IDisposable
             }
             processes[pid] = c;
         }
+        if (IsLocal(incoming ? source : destination)) Interlocked.Add(ref c.Local,size);
         if (incoming) System.Threading.Interlocked.Add(ref c.Down, size);
         else System.Threading.Interlocked.Add(ref c.Up, size);
+    }
+
+    internal static bool IsLocal(IPAddress? address)
+    {
+        if (address == null) return false;
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6Multicast) return true;
+        Span<byte> b = stackalloc byte[16];
+        address.TryWriteBytes(b,out int n);
+        if (n == 16) return (b[0] & 0xfe) == 0xfc;
+        return b[0] is 0 or 10 or >= 224 || b[0] == 172 && b[1] is >= 16 and <= 31 ||
+            b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254;
     }
 
     public Usage[] Sample()
@@ -99,7 +126,7 @@ internal sealed class Traffic : IDisposable
         {
             return totals.Values.Select(c => {
                 long d = System.Threading.Interlocked.Read(ref c.Down), u = System.Threading.Interlocked.Read(ref c.Up);
-                var row = new Usage(c.Name,c.Path,d,u,(long)((d-c.LastDown)/seconds),(long)((u-c.LastUp)/seconds));
+                var row = new Usage(c.Name,c.Path,d,u,(long)((d-c.LastDown)/seconds),(long)((u-c.LastUp)/seconds)) { Local = Interlocked.Read(ref c.Local) };
                 c.LastDown = d;
                 c.LastUp = u;
                 return row;

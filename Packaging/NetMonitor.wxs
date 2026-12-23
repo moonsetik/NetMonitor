@@ -1,0 +1,25 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="NetMonitor" Manufacturer="moonsetik" Version="$(Version)" UpgradeCode="296A8E4B-4245-4C77-961F-B0B6B5C05EC1" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of NetMonitor is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+    <Icon Id="NetIcon" SourceFile="Assets\NetMonitor.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="NetIcon"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="NetMonitor">
+        <Component Id="Program" Guid="19D350B1-1799-4DC2-9C95-67D950C524F0">
+          <File Id="App" Source="dist\NetMonitor\NetMonitor.exe" KeyPath="yes">
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Advertise="yes" Name="NetMonitor" WorkingDirectory="INSTALLDIR" Icon="NetIcon"/>
+          </File>
+        </Component>
+        <Component Id="Notices" Guid="8D46FC9A-5EA1-4BA0-AF34-B9CA746C4135">
+          <File Source="dist\NetMonitor\ThirdPartyNotices.txt" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Application">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Notices"/>
+    </Feature>
+  </Package>
+</Wix>
