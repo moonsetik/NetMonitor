@@ -83,12 +83,15 @@ internal static class WindowsTools
         var result = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
         foreach(var line in raw.Split('\n',StringSplitOptions.TrimEntries))
             if (line.Length > 1 && line[0] is >= '1' and <= '3') result[line[1..]] = line[0]-'0';
+        foreach(var pair in UploadLimits.Read()) result[pair.Key]=pair.Value;
         return result;
     }
 
     public static async Task Apply(string path, int level)
     {
+        if(level is 1 or 2) Pacer.Check();
         var previous = (await Rules()).GetValueOrDefault(path);
+        bool legacy = previous is 1 or 2 && !UploadLimits.Read().ContainsKey(path);
         try
         {
             await SetRule(path,level);
@@ -99,7 +102,7 @@ internal static class WindowsTools
         {
             try
             {
-                await SetRule(path,previous);
+                await SetRule(path,previous,legacy);
                 if ((await Rules()).GetValueOrDefault(path) != previous)
                     throw new InvalidOperationException(Lang.Pick("Восстановление не подтверждено.","Restore could not be verified."));
             }
@@ -111,7 +114,7 @@ internal static class WindowsTools
         }
     }
 
-    static async Task SetRule(string path, int level)
+    static async Task SetRule(string path, int level,bool legacy=false)
     {
         if (!Path.IsPathFullyQualified(path) || level is < 0 or > 3) throw new ArgumentException(Lang.Pick("Недопустимое правило","Invalid policy"));
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
@@ -119,7 +122,7 @@ internal static class WindowsTools
         await PowerShell($$"""
             $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{{data}}'))
             $id = 'NetMonitor.v1.{{id}}'
-            $level = {{level}}
+            $level = {{(legacy || level == 3 ? level : 0)}}
             Get-NetQosPolicy | Where-Object Name -eq $id | Remove-NetQosPolicy -Confirm:$false
             Get-NetFirewallRule -All | Where-Object Group -eq 'NetMonitor.v1' |
               Where-Object Name -in @("$id.Inbound","$id.Outbound") | Remove-NetFirewallRule
@@ -132,5 +135,6 @@ internal static class WindowsTools
                 New-NetQosPolicy -Name $id -AppPathNameMatchCondition $path -ThrottleRateActionBitsPerSecond $rate -NetworkProfile All | Out-Null
             }
             """);
+        UploadLimits.Set(id,path,legacy?0:level);
     }
 }

@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
 try {
+    & "$PSScriptRoot/PrepareDriver.ps1"
     $version = ([xml](Get-Content NetMonitor.csproj -Raw)).Project.PropertyGroup.Version
     dotnet publish NetMonitor.csproj -c Release -r win-x64 --self-contained true -o dist/NetMonitor -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
     if ($LASTEXITCODE) { throw 'Publish failed' }
@@ -29,6 +30,8 @@ try {
             }
         }
     }
+    $notices += 'WinDivert 2.2.2-A, Copyright Basil, LGPLv3. Unmodified dynamically loaded x64 components. Source and build instructions: https://github.com/basil00/WinDivert/tree/v2.2.2'
+    $notices += Get-Content artifacts/driver/LICENSE -Raw
     Set-Content dist/NetMonitor/ThirdPartyNotices.txt -Value $notices -Encoding utf8
     if (!(Test-Path artifacts/tools/wix.exe)) {
         dotnet tool install wix --version 5.0.2 --tool-path artifacts/tools

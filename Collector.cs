@@ -23,26 +23,40 @@ internal sealed class Collector : ServiceBase
     static string? Owner => Registry.GetValue(ServiceKey,"Owner",null) as string;
     public static bool Installed => string.Equals(Environment.ProcessPath,
         Registry.GetValue(ServiceKey,"InstallPath",null) as string,StringComparison.OrdinalIgnoreCase);
+    public static bool ServiceAvailable
+    {
+        get {
+            try {
+                using var service = new ServiceController("NetMonitorCollector");
+                return service.Status==ServiceControllerStatus.Running && Registry.GetValue(ServiceKey,"InstallPath",null) is string exe &&
+                    File.Exists(exe) && Version.TryParse(System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion,out var version) && version>=new Version(0,4,0);
+            }
+            catch (Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        }
+    }
     public static bool UseService => Installed && WindowsIdentity.GetCurrent().User?.Value == Owner;
     public static bool Elevated => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
     readonly CancellationTokenSource stop = new();
     Task? server;
+    Limiter? limiter;
     public Collector() => ServiceName = "NetMonitorCollector";
     protected override void OnStart(string[] args)
     {
         var user = new SecurityIdentifier(Owner ?? throw new InvalidOperationException("Missing installation owner"));
+        limiter = new Limiter(UploadLimits.Read);
         server = Task.Run(()=>Listen(user,stop.Token));
     }
     protected override void OnStop()
     {
         stop.Cancel();
+        limiter?.Dispose();
         server?.Wait(TimeSpan.FromSeconds(8));
     }
 
     internal record Entry(string Name,string Path,long Down,long Up,long Rx,long Tx,long Local);
-    internal record Frame(int Lost,Entry[] Rows);
+    internal record Frame(int Lost,Entry[] Rows,string? LimitError);
 
-    static async Task Listen(SecurityIdentifier user,CancellationToken token)
+    async Task Listen(SecurityIdentifier user,CancellationToken token)
     {
         var acl = new PipeSecurity();
         acl.SetOwner(SystemAccount);
@@ -72,7 +86,7 @@ internal sealed class Collector : ServiceBase
                 {
                     await Task.Delay(1000,token);
                     var rows = capture.Sample().Select(r=>new Entry(r.Name,r.Path,r.Down,r.Up,r.Rx,r.Tx,r.Local)).ToArray();
-                    var bytes = JsonSerializer.SerializeToUtf8Bytes(new Frame(capture.Lost,rows));
+                    var bytes = JsonSerializer.SerializeToUtf8Bytes(new Frame(capture.Lost,rows,limiter?.Error));
                     if(bytes.Length>MaxFrame) throw new InvalidDataException();
                     timeout.CancelAfter(TimeSpan.FromSeconds(8));
                     await pipe.WriteAsync(BitConverter.GetBytes(bytes.Length),timeout.Token);

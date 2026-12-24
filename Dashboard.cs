@@ -241,8 +241,8 @@ public partial class MainWindow
                 var speed = last.Average(s=>s.Active.GetValueOrDefault(rule.Key).Tx);
                 if (!AboveLimit(rule.Value,speed)) continue;
                 if (overruns.Add(rule.Key))
-                    Notify(FilePath.GetFileName(rule.Key),Lang.Pick("Отдача превышает лимит QoS. Проверьте VPN и адаптер.",
-                        "Upload exceeds QoS policy. Check your VPN and adapter."));
+                    Notify(FilePath.GetFileName(rule.Key),Lang.Pick("Отдача превышает лимит. Проверьте режим в таблице.",
+                        "Upload exceeds the limit. Check the policy column."));
             }
         }
         if(tray != null) tray.Text = $"NetMonitor   ↓ {Usage.Rate(rx)}   ↑ {Usage.Rate(tx)}";

@@ -6,11 +6,12 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\NetMonitor.ico</ApplicationIcon>
     <Product>NetMonitor</Product>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Nullable>enable</Nullable>
     <DefaultItemExcludes>$(DefaultItemExcludes);.sdk/**;dist/**;artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="artifacts\driver\WinDivert.dll;artifacts\driver\WinDivert64.sys" LogicalName="NetMonitor.Driver.%(Filename)%(Extension)" Condition="Exists('artifacts\driver\WinDivert64.sys')" />
     <Resource Include="Assets\NetMonitor.ico" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />

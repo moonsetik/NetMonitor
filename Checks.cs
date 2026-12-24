@@ -63,6 +63,8 @@ internal static class Checks
     public static int Run()
     {
         try {
+            if (!PortOwners.Processes(Environment.ProcessPath!).Contains(Environment.ProcessId)) return 16;
+            if (typeof(Pacer).Assembly.GetManifestResourceStream("NetMonitor.Driver.WinDivert64.sys") is not { Length: > 0 }) return 17;
             CheckUpdate();
             if (!MainWindow.AboveLimit(1,900000) || MainWindow.AboveLimit(2,125000) || MainWindow.AboveLimit(0,900000)) return 15;
             Lang.English = false;

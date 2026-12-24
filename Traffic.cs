@@ -56,6 +56,7 @@ internal sealed class Traffic : IDisposable
     CancellationTokenSource? reader;
     volatile Usage[] remote = [];
     int remoteLost;
+    public volatile string? LimitError;
     public bool Connected { get; private set; }
     public int Lost => session?.EventsLost ?? remoteLost;
     void Connect(Guid adapter)
@@ -80,6 +81,7 @@ internal sealed class Traffic : IDisposable
                     }
                     remote = next.Values.OrderByDescending(x=>x.Total).ToArray();
                     remoteLost = frame.Lost;
+                    LimitError = frame.LimitError;
                     Connected = true;
                 },current.Token);
             }

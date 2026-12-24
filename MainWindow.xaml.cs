@@ -23,8 +23,10 @@ public partial class MainWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     DateTime started = DateTime.Now;
     readonly Dictionary<string,long> quotas = new();
+    Dictionary<string,int> paced = new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string,int> rules = new(StringComparer.OrdinalIgnoreCase);
     Usage[] rows = [];
+    Limiter? limiter;
     bool refreshing, busy, loadedRules, updatingLinks;
     DateTime nextUpdate;
     string? failure;
@@ -37,7 +39,7 @@ public partial class MainWindow : Window
             System.ServiceProcess.ServiceBase.Run(new Collector());
             return 0;
         }
-        if (args.Contains("--upload-probe")) return RateCheck.Measure().GetAwaiter().GetResult();
+        if (args.Contains("--upload-probe")) return RateCheck.Measure(args).GetAwaiter().GetResult();
         if (args.Contains("--check-bandwidth")) return RateCheck.Run().GetAwaiter().GetResult();
         var app = new Application();
         if (args.Length == 3 && args[0]=="--rule") return RulePrompt.Run(args);
@@ -67,6 +69,7 @@ public partial class MainWindow : Window
         Actions.IsEnabled = false;
         timer.Tick += (_,_) => Tick();
         Loaded += async (_,_) => {
+            if (!Collector.Installed && !Collector.ServiceAvailable) limiter = new Limiter(UploadLimits.Read);
             StartDesktop();
             StartCapture();
             Tick();
@@ -74,7 +77,7 @@ public partial class MainWindow : Window
             await ReadRules();
             if (DesktopCheck) await CheckDesktop();
         };
-        Closed += (_,_) => { timer.Stop(); StopDesktop(); traffic.Dispose(); FinishUpdate(); };
+        Closed += (_,_) => { timer.Stop(); limiter?.Dispose(); StopDesktop(); traffic.Dispose(); FinishUpdate(); };
         Closing += (_,e) => { if(busy) { e.Cancel = true; MessageBox.Show(Lang.Pick("Дождитесь применения правила.","Please wait until the policy is applied.")); } };
     }
 
@@ -142,6 +145,8 @@ public partial class MainWindow : Window
         Duration.Text = Lang.Pick("Сеанс   ","Session   ") + (now-started).ToString(@"d\.hh\:mm\:ss");
         Status.Text = (failure ?? traffic.Error) is string error ? Lang.Pick("Сбор остановлен · ","Monitoring stopped · ") + error :
             traffic.RemoteAdapter != null && !traffic.Connected ? Lang.Pick("Подключение к службе…","Connecting to service…") : busy ? Lang.Pick("Применяю правило…","Applying policy…") : lost > 0 ? (Lang.English ? $"ETW events lost: {lost}" : $"Пропущено событий ETW: {lost}") : Lang.Pick("●  Мониторинг активен","●  Monitoring active");
+        if ((limiter?.Error ?? traffic.LimitError) is string limitError)
+            Status.Text = Lang.Pick("Ошибка ограничения скорости: ","Rate limiter error: ")+limitError;
         Status.ToolTip = Status.Text;
         rows = live;
         if (Overview.IsVisible && IsVisible && WindowState != WindowState.Minimized) { RefreshTable(); Draw(); }
@@ -183,6 +188,7 @@ public partial class MainWindow : Window
         foreach(var r in all)
         {
             r.Mode = loadedRules ? modes[rules.GetValueOrDefault(r.Path)] : "—";
+            if(loadedRules && rules.GetValueOrDefault(r.Path) is 1 or 2 && !paced.ContainsKey(r.Path)) r.Mode="QoS · "+r.Mode;
             if(loadedRules && overruns.Contains(r.Path)) r.Mode = "⚠ " + r.Mode;
             r.Share = total == 0 ? "—" : $"{100d*r.Total/total:0.#}%";
             r.Icon = IconFor(r.Path);
@@ -238,7 +244,7 @@ public partial class MainWindow : Window
 
     async Task ReadRules()
     {
-        try { rules = await WindowsTools.Rules(); loadedRules = true; }
+        try { rules = await WindowsTools.Rules(); paced=UploadLimits.Read(); loadedRules = true; }
         catch(Exception ex) { loadedRules = false; MessageBox.Show(Lang.Pick("Не удалось прочитать правила Windows.\n","Could not read Windows policies.\n")+ex.Message); }
         overruns.Clear();
         ClearPolicies.IsEnabled = loadedRules && rules.Count > 0;
@@ -251,7 +257,7 @@ public partial class MainWindow : Window
     {
         if(Apps.SelectedItem is not Usage row || !loadedRules || busy) return;
         int level = Level.SelectedIndex;
-        if(MessageBox.Show(this,(Lang.English ? $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nThis policy applies to all users and persists after exit. Blocking includes LAN traffic. Apply?" : $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nПравило действует для всех пользователей и после выхода из NetMonitor. Блокировка включает локальную сеть. Применить?"),
+        if(MessageBox.Show(this,(Lang.English ? $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nApplies to all users. Speed limits use the WinDivert driver and include local connections. Portable limits require NetMonitor to be running. Apply?" : $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nДля всех пользователей. Лимиты скорости используют драйвер WinDivert и распространяются на локальные соединения. В portable для ограничения скорости нужно оставить NetMonitor открытым. Применить?"),
             Lang.Pick("Изменение правил Windows","Windows policies"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         busy = true;
         Actions.IsEnabled = false;
