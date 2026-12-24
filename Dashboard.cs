@@ -155,7 +155,7 @@ public partial class MainWindow
         Actions.IsEnabled = false;
         try
         {
-            await RulePrompt.Apply("",0);
+            await RulePrompt.Apply("",default);
         }
         catch(Exception ex) { Log(ex.Message); MessageBox.Show(ex.Message); }
         finally { busy = false; await ReadRules(); }
@@ -238,11 +238,11 @@ public partial class MainWindow
             var last = history.TakeLast(5).ToArray();
             foreach(var rule in rules)
             {
-                var speed = last.Average(s=>s.Active.GetValueOrDefault(rule.Key).Tx);
-                if (!AboveLimit(rule.Value,speed)) continue;
-                if (overruns.Add(rule.Key))
-                    Notify(FilePath.GetFileName(rule.Key),Lang.Pick("Отдача превышает лимит. Проверьте режим в таблице.",
-                        "Upload exceeds the limit. Check the policy column."));
+                bool highDown = AboveLimit(rule.Value.Down,last.Average(s=>s.Active.GetValueOrDefault(rule.Key).Rx));
+                bool highUp = AboveLimit(rule.Value.Up,last.Average(s=>s.Active.GetValueOrDefault(rule.Key).Tx));
+                if (!(highDown || highUp) || !overruns.Add(rule.Key)) continue;
+                var arrows = (highDown ? "↓" : "")+(highUp ? "↑" : "");
+                Notify(FilePath.GetFileName(rule.Key),arrows+Lang.Pick(" Превышен лимит скорости."," Speed limit exceeded."));
             }
         }
         if(tray != null) tray.Text = $"NetMonitor   ↓ {Usage.Rate(rx)}   ↑ {Usage.Rate(tx)}";

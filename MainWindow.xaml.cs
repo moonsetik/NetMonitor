@@ -23,8 +23,8 @@ public partial class MainWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     DateTime started = DateTime.Now;
     readonly Dictionary<string,long> quotas = new();
-    Dictionary<string,int> paced = new(StringComparer.OrdinalIgnoreCase);
-    Dictionary<string,int> rules = new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string,RatePolicy> paced = new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string,RatePolicy> rules = new(StringComparer.OrdinalIgnoreCase);
     Usage[] rows = [];
     Limiter? limiter;
     bool refreshing, busy, loadedRules, updatingLinks;
@@ -40,7 +40,7 @@ public partial class MainWindow : Window
             return 0;
         }
         if (args.Contains("--upload-probe")) return RateCheck.Measure(args).GetAwaiter().GetResult();
-        if (args.Contains("--check-bandwidth")) return RateCheck.Run().GetAwaiter().GetResult();
+        if (args.Contains("--check-bandwidth")) return RateCheck.Run(args.Contains("--local")).GetAwaiter().GetResult();
         var app = new Application();
         if (args.Length == 3 && args[0]=="--rule") return RulePrompt.Run(args);
         if (args.Contains("--check-desktop")) return app.Run(new MainWindow { DesktopCheck = true });
@@ -181,14 +181,13 @@ public partial class MainWindow : Window
         refreshing = true;
         var all = rows.Concat(rules.Keys.Where(p=>!rows.Any(x=>StringComparer.OrdinalIgnoreCase.Equals(x.Path,p)))
             .Select(p=>new Usage(System.IO.Path.GetFileName(p),p,0,0,0,0))).ToArray();
-        string[] modes = [Lang.Pick("Без лимита","Unlimited"),Lang.Pick("↑ 5 Мбит/с","↑ 5 Mbps"),Lang.Pick("↑ 1 Мбит/с","↑ 1 Mbps"),Lang.Pick("Блокировка","Blocked")];
         long total = rows.Sum(r=>r.Total);
         all = all.Where(r=>r.Name.Contains(Query.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)
             && (ActiveOnly.IsChecked != true || r.Rx > 0 || r.Tx > 0)).ToArray();
         foreach(var r in all)
         {
-            r.Mode = loadedRules ? modes[rules.GetValueOrDefault(r.Path)] : "—";
-            if(loadedRules && rules.GetValueOrDefault(r.Path) is 1 or 2 && !paced.ContainsKey(r.Path)) r.Mode="QoS · "+r.Mode;
+            r.Mode = loadedRules ? rules.GetValueOrDefault(r.Path).Label : "—";
+            if(loadedRules && rules.GetValueOrDefault(r.Path).Limited && !paced.ContainsKey(r.Path)) r.Mode="QoS · "+r.Mode;
             if(loadedRules && overruns.Contains(r.Path)) r.Mode = "⚠ " + r.Mode;
             r.Share = total == 0 ? "—" : $"{100d*r.Total/total:0.#}%";
             r.Icon = IconFor(r.Path);
@@ -227,11 +226,22 @@ public partial class MainWindow : Window
         PathLabel.Text = row == null ? Lang.Pick("Выберите приложение для настройки лимитов","Select an application to configure limits") :
             row.Path.Length > 0 ? row.Path : Lang.Pick("Путь недоступен. Можно задать уведомление.","Path unavailable. Alerts are still available.");
         PathLabel.ToolTip = PathLabel.Text;
-        Level.SelectedIndex = rules.GetValueOrDefault(row?.Path ?? "");
-        Level.IsEnabled = loadedRules && row?.Path.Length > 0;
-        ApplyButton.IsEnabled = Level.IsEnabled;
+        var policy = rules.GetValueOrDefault(row?.Path ?? "");
+        DownloadLevel.SelectedIndex = policy.Down;
+        UploadLevel.SelectedIndex = policy.Up;
+        BlockAll.IsChecked = policy.Blocked;
+        PolicyControls.IsEnabled = loadedRules && row?.Path.Length > 0;
+        SetDirectionState();
         Quota.Text = row != null && quotas.TryGetValue(row.Key,out var q) ? (q/1_000_000).ToString() : "";
     }
+
+    void BlockChanged(object sender,RoutedEventArgs e) => SetDirectionState();
+
+    void SetDirectionState() =>
+        DownloadLevel.IsEnabled = UploadLevel.IsEnabled = BlockAll.IsChecked!=true;
+
+    RatePolicy ChosenPolicy => BlockAll.IsChecked==true ? RatePolicy.Block :
+        new RatePolicy(DownloadLevel.SelectedIndex,UploadLevel.SelectedIndex);
 
     void SetQuota(object sender,RoutedEventArgs e)
     {
@@ -256,8 +266,8 @@ public partial class MainWindow : Window
     async void Apply(object sender,RoutedEventArgs e)
     {
         if(Apps.SelectedItem is not Usage row || !loadedRules || busy) return;
-        int level = Level.SelectedIndex;
-        if(MessageBox.Show(this,(Lang.English ? $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nApplies to all users. Speed limits use the WinDivert driver and include local connections. Portable limits require NetMonitor to be running. Apply?" : $"{row.Path}\n{((ComboBoxItem)Level.SelectedItem).Content}\n\nДля всех пользователей. Лимиты скорости используют драйвер WinDivert и распространяются на локальные соединения. В portable для ограничения скорости нужно оставить NetMonitor открытым. Применить?"),
+        var level = ChosenPolicy;
+        if(MessageBox.Show(this,(Lang.English ? $"{row.Path}\n{level.Label}\n\nApplies to all users. Speed limits use the WinDivert driver and include local connections. Portable limits require NetMonitor to be running. Apply?" : $"{row.Path}\n{level.Label}\n\nДля всех пользователей. Лимиты скорости используют драйвер WinDivert и распространяются на локальные соединения. В portable для ограничения скорости нужно оставить NetMonitor открытым. Применить?"),
             Lang.Pick("Изменение правил Windows","Windows policies"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         busy = true;
         Actions.IsEnabled = false;

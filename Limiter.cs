@@ -12,7 +12,7 @@ internal sealed class Limiter : IDisposable
     readonly Task worker;
     public volatile string? Error;
 
-    public Limiter(Func<Dictionary<string,int>> read)
+    public Limiter(Func<Dictionary<string,RatePolicy>> read)
     {
         worker=Task.Run(async ()=>{
             var apps=new Dictionary<string,Group>(StringComparer.OrdinalIgnoreCase);
@@ -29,7 +29,7 @@ internal sealed class Limiter : IDisposable
                             foreach(var key in apps.Keys.ToArray())
                                 if(limits.GetValueOrDefault(key)!=apps[key].Level) { apps[key].Dispose(); apps.Remove(key); }
                             foreach(var pair in limits)
-                                if(pair.Value is 1 or 2 && !apps.ContainsKey(pair.Key)) apps.Add(pair.Key,new Group(pair.Key,pair.Value));
+                                if(pair.Value.Limited && !apps.ContainsKey(pair.Key)) apps.Add(pair.Key,new Group(pair.Key,pair.Value));
                             refresh=Environment.TickCount64+750;
                         }
                         string? error=null;
@@ -49,14 +49,28 @@ internal sealed class Limiter : IDisposable
         });
     }
 
-    sealed class Group(string path,int level) : IDisposable
+    sealed class Group(string path,RatePolicy level) : IDisposable
     {
-        public int Level => level;
-        readonly Pacer.Schedule schedule=new(level);
-        readonly Dictionary<PortOwners.Endpoint[],Pacer> pumps=new();
+        public RatePolicy Level => level;
+        readonly Direction? receive=level.Down==0 ? null : new Direction(level.Down,true);
+        readonly Direction? send=level.Up==0 ? null : new Direction(level.Up,false);
         public void Update()
         {
-            var pending = PortOwners.Find(PortOwners.Processes(path)).ToHashSet();
+            var endpoints=PortOwners.Find(PortOwners.Processes(path));
+            receive?.Update(endpoints);
+            send?.Update(endpoints);
+        }
+        public void Clear() { receive?.Clear(); send?.Clear(); }
+        public void Dispose() => Clear();
+    }
+
+    sealed class Direction(int level,bool download)
+    {
+        readonly Pacer.Schedule schedule=new(level);
+        readonly Dictionary<PortOwners.Endpoint[],Pacer> pumps=new();
+        public void Update(PortOwners.Endpoint[] endpoints)
+        {
+            var pending = endpoints.ToHashSet();
             // Keep existing schedules and kernel queues alive as new flows appear.
             foreach(var pair in pumps.ToArray())
             {
@@ -69,20 +83,31 @@ internal sealed class Limiter : IDisposable
                 pair.Value.Dispose();
                 pumps.Remove(pair.Key);
             }
-            // Bound the number of workers during connection churn.
-            if(pumps.Count>=16 && pending.Count>0)
+            // Preserve individual queues as short connections come and go.
+            // For high fan-out applications batch only the excess endpoints.
+            int separate=Math.Max(0,16-pumps.Count);
+            foreach(var item in pending.Take(separate).ToArray())
             {
-                foreach(var ports in pumps.Keys) pending.UnionWith(ports);
-                Clear();
+                PortOwners.Endpoint[] single=[item];
+                pumps.Add(single,new Pacer(single,schedule,download));
+                pending.Remove(item);
             }
-            foreach(var chunk in pending.Chunk(24)) pumps.Add(chunk,new Pacer(chunk,schedule));
+            if(pumps.Count>=32 && pending.Count>0)
+            {
+                foreach(var batch in pumps.Where(p=>p.Key.Length>1).ToArray())
+                {
+                    pending.UnionWith(batch.Key);
+                    batch.Value.Dispose();
+                    pumps.Remove(batch.Key);
+                }
+            }
+            foreach(var chunk in pending.Chunk(24)) pumps.Add(chunk,new Pacer(chunk,schedule,download));
         }
         public void Clear()
         {
             foreach(var pump in pumps.Values) pump.Dispose();
             pumps.Clear();
         }
-        public void Dispose() => Clear();
     }
     public void Dispose()
     {

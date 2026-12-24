@@ -71,7 +71,7 @@ internal static class WindowsTools
                 exit 0
                 """)));
 
-    public static async Task<Dictionary<string,int>> Rules()
+    public static async Task<Dictionary<string,RatePolicy>> Rules()
     {
         var raw = await PowerShell("""
             Get-NetQosPolicy | Where-Object Name -like 'NetMonitor.v1.*' | ForEach-Object {
@@ -80,18 +80,19 @@ internal static class WindowsTools
             Get-NetFirewallRule -All | Where-Object Group -eq 'NetMonitor.v1' |
               Get-NetFirewallApplicationFilter | ForEach-Object { '3' + $_.Program }
             """);
-        var result = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string,RatePolicy>(StringComparer.OrdinalIgnoreCase);
         foreach(var line in raw.Split('\n',StringSplitOptions.TrimEntries))
-            if (line.Length > 1 && line[0] is >= '1' and <= '3') result[line[1..]] = line[0]-'0';
+            if (line.Length > 1 && line[0] is >= '1' and <= '3') result[line[1..]] = line[0]=='3' ? RatePolicy.Block : new RatePolicy(0,line[0]-'0');
         foreach(var pair in UploadLimits.Read()) result[pair.Key]=pair.Value;
         return result;
     }
 
-    public static async Task Apply(string path, int level)
+    public static async Task Apply(string path, RatePolicy level)
     {
-        if(level is 1 or 2) Pacer.Check();
+        if(!level.Valid) throw new ArgumentOutOfRangeException(nameof(level));
+        if(level.Limited) Pacer.Check();
         var previous = (await Rules()).GetValueOrDefault(path);
-        bool legacy = previous is 1 or 2 && !UploadLimits.Read().ContainsKey(path);
+        bool legacy = previous.Limited && !UploadLimits.Read().ContainsKey(path);
         try
         {
             await SetRule(path,level);
@@ -114,15 +115,15 @@ internal static class WindowsTools
         }
     }
 
-    static async Task SetRule(string path, int level,bool legacy=false)
+    static async Task SetRule(string path, RatePolicy level,bool legacy=false)
     {
-        if (!Path.IsPathFullyQualified(path) || level is < 0 or > 3) throw new ArgumentException(Lang.Pick("Недопустимое правило","Invalid policy"));
+        if (!Path.IsPathFullyQualified(path) || !level.Valid) throw new ArgumentException(Lang.Pick("Недопустимое правило","Invalid policy"));
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
         var data = Convert.ToBase64String(Encoding.Unicode.GetBytes(path));
         await PowerShell($$"""
             $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{{data}}'))
             $id = 'NetMonitor.v1.{{id}}'
-            $level = {{(legacy || level == 3 ? level : 0)}}
+            $level = {{(legacy ? level.Up : level.Blocked ? 3 : 0)}}
             Get-NetQosPolicy | Where-Object Name -eq $id | Remove-NetQosPolicy -Confirm:$false
             Get-NetFirewallRule -All | Where-Object Group -eq 'NetMonitor.v1' |
               Where-Object Name -in @("$id.Inbound","$id.Outbound") | Remove-NetFirewallRule
@@ -135,6 +136,6 @@ internal static class WindowsTools
                 New-NetQosPolicy -Name $id -AppPathNameMatchCondition $path -ThrottleRateActionBitsPerSecond $rate -NetworkProfile All | Out-Null
             }
             """);
-        UploadLimits.Set(id,path,legacy?0:level);
+        UploadLimits.Set(id,path,legacy?default:level);
     }
 }

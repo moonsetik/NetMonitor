@@ -20,8 +20,14 @@ internal static class PortOwners
 
     internal readonly record struct Endpoint(bool V6,bool Tcp,int Port,int Remote)
     {
-        public override string ToString() =>
-            $"({(V6?"ipv6":"ip")} and {(Tcp?$"tcp.SrcPort == {Port} and tcp.DstPort == {Remote}":$"udp.SrcPort == {Port}")})";
+        public string Match(bool download)
+        {
+            string address=V6?"ipv6":"ip";
+            string local=download?"DstPort":"SrcPort";
+            string peer=download?"SrcPort":"DstPort";
+            return Tcp ? $"({address} and tcp.{local} == {Port} and tcp.{peer} == {Remote})"
+                       : $"({address} and udp.{local} == {Port})";
+        }
     }
 
     [DllImport("kernel32.dll",SetLastError=true)]

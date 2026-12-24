@@ -66,14 +66,38 @@
       </DockPanel>
       <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
        <TextBlock x:Name="PathLabel" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-       <StackPanel Orientation="Horizontal" x:Name="Actions">
-        <ComboBox Width="205" SelectedIndex="0" x:Name="Level" VerticalContentAlignment="Center"><ComboBoxItem Content="{local:Text Ru='Без ограничений', En='Unlimited'}"/><ComboBoxItem Content="{local:Text Ru='Отдача до 5 Мбит/с', En='Upload up to 5 Mbps'}"/><ComboBoxItem Content="{local:Text Ru='Отдача до 1 Мбит/с', En='Upload up to 1 Mbps'}"/><ComboBoxItem Content="{local:Text Ru='Полная блокировка', En='Block all'}"/></ComboBox>
-        <Button x:Name="ApplyButton" Margin="10,0" Content="{local:Text Ru='Применить', En='Apply'}" Click="Apply"/>
-        <TextBlock VerticalAlignment="Center" Margin="16,0,8,0" Text="{local:Text Ru='Уведомить при', En='Notify at'}"/>
-        <TextBox Width="88" x:Name="Quota" VerticalContentAlignment="Center" Padding="6,0"/>
-        <TextBlock VerticalAlignment="Center" Margin="8,0" Text="{local:Text Ru='МБ', En='MB'}"/>
-        <Button Content="{local:Text Ru='Сохранить', En='Save'}" Click="SetQuota"/>
-       </StackPanel>
+       <DockPanel x:Name="Actions">
+        <StackPanel DockPanel.Dock="Right">
+         <TextBlock Text="{local:Text Ru='Уведомить при', En='Notify at'}" Margin="0,0,0,4"/>
+         <StackPanel Orientation="Horizontal" Height="35">
+          <TextBox Width="76" x:Name="Quota" VerticalContentAlignment="Center" Padding="6,0"/>
+          <TextBlock VerticalAlignment="Center" Margin="7,0" Text="{local:Text Ru='МБ', En='MB'}"/>
+          <Button Padding="12,6" Content="{local:Text Ru='Сохранить', En='Save'}" Click="SetQuota"/>
+         </StackPanel>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" x:Name="PolicyControls">
+         <StackPanel Margin="0,0,12,0">
+          <TextBlock Foreground="{DynamicResource Blue}" Text="{local:Text Ru='↓ Загрузка', En='↓ Download'}" Margin="0,0,0,4"/>
+          <ComboBox Width="153" Height="35" SelectedIndex="0" x:Name="DownloadLevel" VerticalContentAlignment="Center" AutomationProperties.Name="{local:Text Ru='↓ Загрузка', En='↓ Download'}">
+           <ComboBoxItem Content="{local:Text Ru='Без ограничений', En='Unlimited'}"/>
+           <ComboBoxItem Content="{local:Text Ru='5 Мбит/с', En='5 Mbps'}"/>
+           <ComboBoxItem Content="{local:Text Ru='1 Мбит/с', En='1 Mbps'}"/>
+          </ComboBox>
+         </StackPanel>
+         <StackPanel Margin="0,0,12,0">
+          <TextBlock Foreground="{DynamicResource Green}" Text="{local:Text Ru='↑ Отдача', En='↑ Upload'}" Margin="0,0,0,4"/>
+          <ComboBox Width="153" Height="35" SelectedIndex="0" x:Name="UploadLevel" VerticalContentAlignment="Center" AutomationProperties.Name="{local:Text Ru='↑ Отдача', En='↑ Upload'}">
+           <ComboBoxItem Content="{local:Text Ru='Без ограничений', En='Unlimited'}"/>
+           <ComboBoxItem Content="{local:Text Ru='5 Мбит/с', En='5 Mbps'}"/>
+           <ComboBoxItem Content="{local:Text Ru='1 Мбит/с', En='1 Mbps'}"/>
+          </ComboBox>
+         </StackPanel>
+         <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Height="35">
+          <CheckBox x:Name="BlockAll" VerticalAlignment="Center" Margin="2,0,12,0" Click="BlockChanged" Content="{local:Text Ru='Блокировать всё', En='Block all'}"/>
+          <Button x:Name="ApplyButton" Padding="12,6" Background="#305BDC" Foreground="White" Content="{local:Text Ru='Применить', En='Apply'}" Click="Apply"/>
+         </StackPanel>
+        </StackPanel>
+       </DockPanel>
       </StackPanel>
       <DataGrid x:Name="Apps" SelectionChanged="Selected" CanUserSortColumns="True" Sorting="SortApps">
        <DataGrid.Columns>
@@ -89,7 +113,7 @@
         <DataGridTextColumn Header="{local:Text Ru='Отправлено', En='Sent'}" Binding="{Binding Sent}" SortMemberPath="Up" Width="1.25*"/>
         <DataGridTextColumn Header="{local:Text Ru='Всего', En='Total'}" Binding="{Binding Volume}" SortMemberPath="Total" Width="1.1*"/>
         <DataGridTextColumn Header="{local:Text Ru='Доля', En='Share'}" Binding="{Binding Share}" Width="74" CanUserSort="False"/>
-        <DataGridTextColumn Header="{local:Text Ru='Режим', En='Policy'}" Binding="{Binding Mode}" Width="1.3*" CanUserSort="False"/>
+        <DataGridTextColumn Header="{local:Text Ru='Режим', En='Policy'}" Binding="{Binding Mode}" Width="145" CanUserSort="False"/>
        </DataGrid.Columns>
       </DataGrid>
      </DockPanel>
@@ -132,7 +156,7 @@
      </StackPanel>
      <Button x:Name="ClearPolicies" HorizontalAlignment="Left" Click="RemovePolicies" Content="{local:Text Ru='Снять все ограничения NetMonitor', En='Remove all NetMonitor policies'}"/>
      <TextBlock Margin="0,16,0,10" FontWeight="SemiBold" FontSize="17" Text="{local:Text Ru='Как работает учёт', En='How monitoring works'}"/>
-     <TextBlock TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource Muted}" Text="{local:Text Ru='WinDivert ограничивает отдачу, включая локальные соединения. Для старых правил с пометкой QoS нажмите «Применить» повторно. Знак ⚠ означает превышение по замерам за 5 секунд.&#10;&#10;Локальный трафик определяется по частным, групповым и локальным IP-адресам. Остальной трафик считается внешним. При VPN возможен повторный учёт. Показатели могут отличаться от данных провайдера.&#10;&#10;Статистика и пороги уведомлений сбрасываются при выходе. Порог учитывает сумму приёма и отдачи. Очистите поле и сохраните, чтобы отключить уведомление.&#10;&#10;Для всех пользователей. В portable ограничения скорости работают, пока запущен NetMonitor. Блокировка действует и после выхода. Для снятия правила выберите «Без ограничений» и нажмите «Применить». Полная блокировка затрагивает и локальную сеть.', En='WinDivert limits uploads, including local connections. Reapply legacy QoS rules to upgrade. A ⚠ indicates a measured overrun over 5 seconds.&#10;&#10;Private, multicast and local addresses count as local. Other traffic counts as external. VPN traffic may be counted twice. Totals can differ from ISP reports.&#10;&#10;Session statistics and alerts reset on exit. Alerts count both received and sent bytes. Clear the field and save to disable an alert.&#10;&#10;Limits affect all users. In portable mode keep NetMonitor running for speed limits. Blocking persists after exit. Select Unlimited and click Apply to remove a rule. Blocking also affects LAN connections.'}"/>
+     <TextBlock TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource Muted}" Text="{local:Text Ru='Загрузка и отдача настраиваются независимо. Лимит каждого направления делится между процессами одного EXE, включая локальные подключения. Для старых правил с пометкой QoS нажмите «Применить» повторно. Знак ⚠ означает превышение по замерам за 5 секунд.&#10;&#10;Локальный трафик определяется по частным, групповым и локальным IP-адресам. Остальной трафик считается внешним. При VPN возможен повторный учёт. Показатели могут отличаться от данных провайдера.&#10;&#10;Статистика и пороги уведомлений сбрасываются при выходе. Порог учитывает сумму приёма и отдачи. Очистите поле и сохраните, чтобы отключить уведомление.&#10;&#10;Для всех пользователей. В portable ограничения скорости работают, пока запущен NetMonitor. Блокировка действует и после выхода. Для снятия правила выберите «Без ограничений» и нажмите «Применить». Полная блокировка затрагивает и локальную сеть.', En='Upload and download limits are independent. Processes sharing an executable share each cap, including local connections. Reapply legacy QoS rules to upgrade. A ⚠ indicates a measured overrun over 5 seconds.&#10;&#10;Private, multicast and local addresses count as local. Other traffic counts as external. VPN traffic may be counted twice. Totals can differ from ISP reports.&#10;&#10;Session statistics and alerts reset on exit. Alerts count both received and sent bytes. Clear the field and save to disable an alert.&#10;&#10;Limits affect all users. In portable mode keep NetMonitor running for speed limits. Blocking persists after exit. Select Unlimited and click Apply to remove a rule. Blocking also affects LAN connections.'}"/>
     </StackPanel></ScrollViewer>
    </Border>
   </Grid>

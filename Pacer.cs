@@ -67,15 +67,15 @@ internal sealed class Pacer : IDisposable
         var h=Open("false");
         WinDivertClose(h);
     }
-    static IntPtr Open(string filter)
+    static IntPtr Open(string filter,short priority=0)
     {
         _ = Module.Value;
-        var h=WinDivertOpen(filter,0,0,0);
+        var h=WinDivertOpen(filter,0,priority,0);
         if(h == new IntPtr(-1) || h == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
         return h;
     }
 
-    // One monotonic transmission schedule per executable, shared by all its flows.
+    // One monotonic transmission schedule per executable and direction, shared by all its flows.
     internal sealed class Schedule(int level)
     {
         readonly long bytesPerSecond = level==1 ? 625000 : 125000;
@@ -86,8 +86,9 @@ internal sealed class Pacer : IDisposable
             long start;
             lock(this)
             {
-                start=Math.Max(next,now-Stopwatch.Frequency/50);
-                next=start+size*Stopwatch.Frequency/bytesPerSecond;
+                // Charge before sending, including the first large loopback segment.
+                next=Math.Max(next,now-Stopwatch.Frequency/50)+size*Stopwatch.Frequency/bytesPerSecond;
+                start=next;
             }
             if(start>now) stop.WaitHandle.WaitOne((int)Math.Ceiling(1000d*(start-now)/Stopwatch.Frequency));
         }
@@ -98,11 +99,14 @@ internal sealed class Pacer : IDisposable
     readonly Task worker;
     public Exception? Error => worker.Exception?.GetBaseException();
 
-    internal Pacer(PortOwners.Endpoint[] endpoints,Schedule schedule)
+    internal Pacer(PortOwners.Endpoint[] endpoints,Schedule schedule,bool download)
     {
         if(endpoints.Length==0) throw new ArgumentException(nameof(endpoints));
-        var match=string.Join(" or ",endpoints.Select(e=>e.ToString()));
-        handle=Open("outbound and ((tcp.PayloadLength > 0) or udp) and ("+match+")");
+        var match=string.Join(" or ",endpoints.Select(e=>e.Match(download)));
+        // WinDivert labels both loopback directions outbound. The destination port
+        // identifies delivery to a local client (including a loopback proxy).
+        string direction=download ? "(inbound or loopback)" : "outbound";
+        handle=Open(direction+" and ((tcp.PayloadLength > 0) or udp) and ("+match+")",download?(short)-10:(short)0);
         worker=Task.Factory.StartNew(()=>Pump(schedule),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
 

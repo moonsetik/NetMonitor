@@ -29,7 +29,7 @@ internal sealed class Collector : ServiceBase
             try {
                 using var service = new ServiceController("NetMonitorCollector");
                 return service.Status==ServiceControllerStatus.Running && Registry.GetValue(ServiceKey,"InstallPath",null) is string exe &&
-                    File.Exists(exe) && Version.TryParse(System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion,out var version) && version>=new Version(0,4,0);
+                    File.Exists(exe) && Version.TryParse(System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion,out var version) && version>=new Version(0,5,0);
             }
             catch (Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
         }

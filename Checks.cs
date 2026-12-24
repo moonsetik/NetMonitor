@@ -19,18 +19,18 @@ internal static class Checks
         {
             try
             {
-                foreach (int level in new[] { 1,2,3 })
+                foreach (var level in new RatePolicy[] { new(1,0), new(0,2), new(1,2), new(2,1), RatePolicy.Block })
                 {
                     WindowsTools.Apply(target,level).GetAwaiter().GetResult();
                     var policies = WindowsTools.Rules().GetAwaiter().GetResult();
-                    if (!policies.TryGetValue(target,out int actual) || actual != level)
+                    if (!policies.TryGetValue(target,out var actual) || actual != level)
                         throw new InvalidOperationException($"Expected {level}, got {actual}");
                     log.WriteLine($"OK {level}");
                 }
             }
             finally
             {
-                WindowsTools.Apply(target,0).GetAwaiter().GetResult();
+                WindowsTools.Apply(target,default).GetAwaiter().GetResult();
                 if (WindowsTools.Rules().GetAwaiter().GetResult().ContainsKey(target))
                     throw new InvalidOperationException("Не удалось удалить тестовое правило.");
                 log.WriteLine("Cleanup OK");
@@ -65,6 +65,14 @@ internal static class Checks
         try {
             if (!PortOwners.Processes(Environment.ProcessPath!).Contains(Environment.ProcessId)) return 16;
             if (typeof(Pacer).Assembly.GetManifestResourceStream("NetMonitor.Driver.WinDivert64.sys") is not { Length: > 0 }) return 17;
+            if (!UploadLimits.Decode([Environment.ProcessPath!,"1"],out var old) || old != new RatePolicy(0,1)) return 18;
+            foreach(int down in new[]{0,1,2})
+            foreach(int up in new[]{0,1,2})
+            {
+                var pair = new RatePolicy(down,up);
+                if(!RatePolicy.Parse(pair.Code,out var decoded) || decoded!=pair) return 19;
+                if(pair.Limited && (!UploadLimits.Decode([Environment.ProcessPath!,up.ToString(),down.ToString()],out var saved) || saved!=pair)) return 20;
+            }
             CheckUpdate();
             if (!MainWindow.AboveLimit(1,900000) || MainWindow.AboveLimit(2,125000) || MainWindow.AboveLimit(0,900000)) return 15;
             Lang.English = false;
@@ -142,6 +150,14 @@ public partial class MainWindow
 
     internal void VerifySorting()
     {
+        DownloadLevel.SelectedIndex=1;
+        UploadLevel.SelectedIndex=2;
+        if(ChosenPolicy!=new RatePolicy(1,2)) throw new InvalidOperationException("Directions");
+        BlockAll.IsChecked=true;
+        SetDirectionState();
+        if(ChosenPolicy!=RatePolicy.Block || DownloadLevel.IsEnabled || UploadLevel.IsEnabled) throw new InvalidOperationException("Block");
+        BlockAll.IsChecked=false;
+        SetDirectionState();
         sortBy = nameof(Usage.Total);
         ascending = false;
         rows = [new("A","",950,2048,123,4096),new("B","",1048576,42,321,1)];
