@@ -39,9 +39,32 @@ internal static class Checks
         } catch (Exception ex) { log.WriteLine(ex); return 1; }
     }
 
+    static void CheckUpdate()
+    {
+        using var payload = new MemoryStream(new byte[] {1,2,3});
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+        using var json = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.3.0","draft":false,"prerelease":false,"assets":[
+          {"name":"NetMonitor-0.3.0-portable.zip","digest":"sha256:{{sha}}","size":3},
+          {"name":"NetMonitor-0.3.0-x64.msi","digest":"sha256:{{sha}}","size":3}]}
+        """);
+        foreach(var msi in new[]{true,false})
+        {
+            var pkg = Package.Select(json.RootElement,msi,new Version(0,2,0))!;
+            pkg.Verify(payload);
+            if(pkg.Msi!=msi || Package.Select(json.RootElement,msi,new Version(0,3,0))!=null)
+                throw new InvalidOperationException("Update version");
+            using var changed = new MemoryStream(new byte[] {1,2,4});
+            try { pkg.Verify(changed); throw new InvalidOperationException("Update checksum"); }
+            catch(InvalidDataException) { }
+        }
+    }
+
     public static int Run()
     {
         try {
+            CheckUpdate();
+            if (!MainWindow.AboveLimit(1,900000) || MainWindow.AboveLimit(2,125000) || MainWindow.AboveLimit(0,900000)) return 15;
             Lang.English = false;
             using var t = new Traffic();
             t.Count(Environment.ProcessId,1000,true);
@@ -105,6 +128,7 @@ public partial class MainWindow
                 Navigate(Nav.Children[tab],new System.Windows.RoutedEventArgs());
                 await System.Threading.Tasks.Task.Delay(1000);
             }
+            if (traffic.RemoteAdapter!=null && !traffic.Connected) exit = 14;
             if (connections.Length == 0 || history.Count < 3) exit = 11;
             Hide();
             RestoreWindow();

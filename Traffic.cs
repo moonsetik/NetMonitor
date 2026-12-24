@@ -52,9 +52,43 @@ internal sealed class Traffic : IDisposable
     public volatile string? Error;
 
     public HashSet<IPAddress>? Addresses { get; init; }
-    public int Lost => session?.EventsLost ?? 0;
+    public Guid? RemoteAdapter { get; init; }
+    CancellationTokenSource? reader;
+    volatile Usage[] remote = [];
+    int remoteLost;
+    public bool Connected { get; private set; }
+    public int Lost => session?.EventsLost ?? remoteLost;
+    void Connect(Guid adapter)
+    {
+        reader?.Cancel();
+        var current = reader = new CancellationTokenSource();
+        Error = null;
+        Connected = false;
+        var baseline = remote.ToDictionary(r=>r.Key);
+        _ = Task.Run(async () => {
+            try
+            {
+                await Collector.Receive(adapter, frame => {
+                    if(current != reader) return;
+                    var next = new Dictionary<string,Usage>(baseline);
+                    foreach(var item in frame.Rows)
+                    {
+                        var key = item.Path.Length == 0 ? item.Name : item.Path;
+                        baseline.TryGetValue(key,out var b);
+                        next[key] = new Usage(item.Name,item.Path,item.Down+(b?.Down??0),item.Up+(b?.Up??0),item.Rx,item.Tx)
+                        { Local = item.Local+(b?.Local??0) };
+                    }
+                    remote = next.Values.OrderByDescending(x=>x.Total).ToArray();
+                    remoteLost = frame.Lost;
+                    Connected = true;
+                },current.Token);
+            }
+            catch(Exception ex) { if(current == reader && !current.IsCancellationRequested) Error = ex.Message; }
+        });
+    }
     public void Start()
     {
+        if(RemoteAdapter is Guid id) { Connect(id); return; }
         session?.Dispose();
         processes.Clear();
         Error = null;
@@ -120,6 +154,7 @@ internal sealed class Traffic : IDisposable
 
     public Usage[] Sample()
     {
+        if (RemoteAdapter != null) return remote;
         var seconds = Math.Max(.001, timer.Elapsed.TotalSeconds);
         timer.Restart();
         lock (gate)
@@ -134,5 +169,5 @@ internal sealed class Traffic : IDisposable
         }
     }
 
-    public void Dispose() => session?.Dispose();
+    public void Dispose() { reader?.Cancel(); session?.Dispose(); }
 }

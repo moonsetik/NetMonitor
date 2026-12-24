@@ -34,7 +34,7 @@ public partial class MainWindow
     {
         Apps.ItemsSource = visible;
         English.IsChecked = Lang.English;
-        foreach(var setting in new[]{ SystemTheme, ToTray, UseBits, AutoCheck })
+        foreach(var setting in new[]{ SystemTheme, ToTray, UseBits, AutoCheck, AutoInstall })
             setting.IsChecked = Registry.GetValue(Prefs,setting.Name,setting == ToTray ? 1 : 0) is 1;
         Usage.Bits = UseBits.IsChecked == true;
         sortBy = Registry.GetValue(Prefs,"Sort",nameof(Usage.Total)) as string ?? nameof(Usage.Total);
@@ -155,7 +155,7 @@ public partial class MainWindow
         Actions.IsEnabled = false;
         try
         {
-            foreach (var path in rules.Keys.ToArray()) await WindowsTools.Apply(path,0);
+            await RulePrompt.Apply("",0);
         }
         catch(Exception ex) { Log(ex.Message); MessageBox.Show(ex.Message); }
         finally { busy = false; await ReadRules(); }
@@ -182,13 +182,15 @@ public partial class MainWindow
             if(addresses.Count==0) { MessageBox.Show(Lang.Pick("На адаптере нет IP-адресов.","No IP addresses on this adapter.")); return false; }
         }
         traffic.Dispose();
-        traffic = new Traffic { Addresses = addresses };
+        traffic = new Traffic { Addresses = addresses,
+            RemoteAdapter = Collector.UseService ? (id == null ? Guid.Empty : Guid.Parse(id)) : null };
         adapterId = id;
         started = DateTime.Now;
         lost = 0;
         quotas.Clear();
         Quota.Clear();
         history.Clear();
+        overruns.Clear();
         icons.Clear();
         Apps.SelectedItem = null;
         StartCapture();
@@ -221,11 +223,28 @@ public partial class MainWindow
 
     record PointSample(DateTime Time,long Rx,long Tx,Dictionary<string,(long Rx,long Tx)> Active);
     readonly Queue<PointSample> history = new();
+    readonly HashSet<string> overruns = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool AboveLimit(int mode,double bytesPerSecond) =>
+        mode is 1 or 2 && bytesPerSecond * 8 > (mode == 1 ? 5_000_000 : 1_000_000) * 1.15;
+
     void Record(DateTime now,Usage[] samples)
     {
         long rx=samples.Sum(r=>r.Rx),tx=samples.Sum(r=>r.Tx);
         history.Enqueue(new(now,rx,tx,samples.Where(r=>r.Rx!=0 || r.Tx!=0).ToDictionary(r=>r.Key,r=>(r.Rx,r.Tx))));
         while(history.Count>3601 || now-history.Peek().Time>TimeSpan.FromHours(1)) history.Dequeue();
+        if(history.Count >= 5 && rules.Count>0)
+        {
+            var last = history.TakeLast(5).ToArray();
+            foreach(var rule in rules)
+            {
+                var speed = last.Average(s=>s.Active.GetValueOrDefault(rule.Key).Tx);
+                if (!AboveLimit(rule.Value,speed)) continue;
+                if (overruns.Add(rule.Key))
+                    Notify(FilePath.GetFileName(rule.Key),Lang.Pick("Отдача превышает лимит QoS. Проверьте VPN и адаптер.",
+                        "Upload exceeds QoS policy. Check your VPN and adapter."));
+            }
+        }
         if(tray != null) tray.Text = $"NetMonitor   ↓ {Usage.Rate(rx)}   ↑ {Usage.Rate(tx)}";
     }
 

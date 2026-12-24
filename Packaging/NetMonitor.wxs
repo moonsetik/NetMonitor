@@ -10,6 +10,12 @@
           <File Id="App" Source="dist\NetMonitor\NetMonitor.exe" KeyPath="yes">
             <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Advertise="yes" Name="NetMonitor" WorkingDirectory="INSTALLDIR" Icon="NetIcon"/>
           </File>
+          <ServiceInstall Id="InstallCollector" Name="NetMonitorCollector" DisplayName="NetMonitor Collector"
+              Description="Collects network counters for the local NetMonitor window while connected."
+              Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="--service"/>
+          <ServiceControl Id="ControlCollector" Name="NetMonitorCollector" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+          <RegistryValue Root="HKLM" Key="Software\NetMonitor" Name="Owner" Type="string" Value="[UserSID]"/>
+          <RegistryValue Root="HKLM" Key="Software\NetMonitor" Name="InstallPath" Type="string" Value="[#App]"/>
         </Component>
         <Component Id="Notices" Guid="8D46FC9A-5EA1-4BA0-AF34-B9CA746C4135">
           <File Source="dist\NetMonitor\ThirdPartyNotices.txt" KeyPath="yes"/>

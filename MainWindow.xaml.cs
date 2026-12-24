@@ -19,7 +19,7 @@ public partial class MainWindow : Window
 {
     const string Prefs = @"HKEY_CURRENT_USER\Software\NetMonitor";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    Traffic traffic = new();
+    Traffic traffic = new() { RemoteAdapter = Collector.UseService ? Guid.Empty : null };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     DateTime started = DateTime.Now;
     readonly Dictionary<string,long> quotas = new();
@@ -32,12 +32,20 @@ public partial class MainWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--service") && !Environment.UserInteractive)
+        {
+            System.ServiceProcess.ServiceBase.Run(new Collector());
+            return 0;
+        }
+        if (args.Contains("--upload-probe")) return RateCheck.Measure().GetAwaiter().GetResult();
+        if (args.Contains("--check-bandwidth")) return RateCheck.Run().GetAwaiter().GetResult();
         var app = new Application();
+        if (args.Length == 3 && args[0]=="--rule") return RulePrompt.Run(args);
         if (args.Contains("--check-desktop")) return app.Run(new MainWindow { DesktopCheck = true });
         if (args.Contains("--check")) return Checks.Run();
         if (args.Contains("--check-policies")) return Checks.CheckPolicies();
         if (args.Contains("--check-live")) return LiveCheck.Run(args.Contains("--quic"));
-        if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        if (!Collector.UseService && !Collector.Elevated)
         {
             try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { Verb="runas", UseShellExecute=true }); }
             catch (System.ComponentModel.Win32Exception ex) { if(ex.NativeErrorCode != 1223) MessageBox.Show(ex.Message); }
@@ -66,7 +74,7 @@ public partial class MainWindow : Window
             await ReadRules();
             if (DesktopCheck) await CheckDesktop();
         };
-        Closed += (_,_) => { timer.Stop(); StopDesktop(); traffic.Dispose(); };
+        Closed += (_,_) => { timer.Stop(); StopDesktop(); traffic.Dispose(); FinishUpdate(); };
         Closing += (_,e) => { if(busy) { e.Cancel = true; MessageBox.Show(Lang.Pick("Дождитесь применения правила.","Please wait until the policy is applied.")); } };
     }
 
@@ -133,7 +141,7 @@ public partial class MainWindow : Window
         Record(now,live);
         Duration.Text = Lang.Pick("Сеанс   ","Session   ") + (now-started).ToString(@"d\.hh\:mm\:ss");
         Status.Text = (failure ?? traffic.Error) is string error ? Lang.Pick("Сбор остановлен · ","Monitoring stopped · ") + error :
-            busy ? Lang.Pick("Применяю правило…","Applying policy…") : lost > 0 ? (Lang.English ? $"ETW events lost: {lost}" : $"Пропущено событий ETW: {lost}") : Lang.Pick("●  Мониторинг активен","●  Monitoring active");
+            traffic.RemoteAdapter != null && !traffic.Connected ? Lang.Pick("Подключение к службе…","Connecting to service…") : busy ? Lang.Pick("Применяю правило…","Applying policy…") : lost > 0 ? (Lang.English ? $"ETW events lost: {lost}" : $"Пропущено событий ETW: {lost}") : Lang.Pick("●  Мониторинг активен","●  Monitoring active");
         Status.ToolTip = Status.Text;
         rows = live;
         if (Overview.IsVisible && IsVisible && WindowState != WindowState.Minimized) { RefreshTable(); Draw(); }
@@ -175,6 +183,7 @@ public partial class MainWindow : Window
         foreach(var r in all)
         {
             r.Mode = loadedRules ? modes[rules.GetValueOrDefault(r.Path)] : "—";
+            if(loadedRules && overruns.Contains(r.Path)) r.Mode = "⚠ " + r.Mode;
             r.Share = total == 0 ? "—" : $"{100d*r.Total/total:0.#}%";
             r.Icon = IconFor(r.Path);
         }
@@ -231,6 +240,7 @@ public partial class MainWindow : Window
     {
         try { rules = await WindowsTools.Rules(); loadedRules = true; }
         catch(Exception ex) { loadedRules = false; MessageBox.Show(Lang.Pick("Не удалось прочитать правила Windows.\n","Could not read Windows policies.\n")+ex.Message); }
+        overruns.Clear();
         ClearPolicies.IsEnabled = loadedRules && rules.Count > 0;
         forceRefresh = true;
         RefreshTable();
@@ -245,7 +255,7 @@ public partial class MainWindow : Window
             Lang.Pick("Изменение правил Windows","Windows policies"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         busy = true;
         Actions.IsEnabled = false;
-        try { await WindowsTools.Apply(row.Path,level); }
+        try { await RulePrompt.Apply(row.Path,level); }
         catch(Exception ex) { Log(ex.Message); MessageBox.Show(ex.Message); }
         finally { await ReadRules(); busy = false; Selection(); }
     }

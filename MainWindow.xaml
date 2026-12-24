@@ -116,11 +116,13 @@
      <StackPanel Orientation="Horizontal">
       <CheckBox x:Name="English" Content="English (после перезапуска / restart required)" Click="Preferences"/>
       <Button Content="{local:Text Ru='Проверить обновления', En='Check for updates'}" Margin="30,0,0,0" Click="CheckUpdates"/>
+      <TextBlock x:Name="UpdateState" VerticalAlignment="Center" Margin="12,0"/>
      </StackPanel>
      <CheckBox x:Name="AutoCheck" Content="{local:Text Ru='Проверять обновления на GitHub при запуске', En='Check for GitHub releases on startup'}" Click="Preferences"/>
+     <CheckBox x:Name="AutoInstall" IsEnabled="{Binding IsChecked,ElementName=AutoCheck}" Content="{local:Text Ru='Загружать и устанавливать при выходе (MSI запросит UAC)', En='Download and install on exit (MSI requires UAC)'}" Click="Preferences"/>
      <CheckBox x:Name="SystemTheme" Content="{local:Text Ru='Использовать тему Windows', En='Use Windows theme'}" Click="Preferences"/>
      <CheckBox x:Name="Dark" Content="{local:Text Ru='Тёмная тема', En='Dark mode'}" Click="Preferences"/>
-     <CheckBox x:Name="Startup" Content="{local:Text Ru='Запускать при входе в Windows (с запросом прав администратора)', En='Run at sign-in (administrator prompt)'}" Click="Preferences"/>
+     <CheckBox x:Name="Startup" Content="{local:Text Ru='Запускать при входе в Windows', En='Run at sign-in'}" Click="Preferences"/>
      <CheckBox x:Name="UseBits" Content="{local:Text Ru='Показывать скорость в Мбит/с', En='Show speed in Mbps'}" Click="Preferences"/>
      <CheckBox x:Name="ToTray" Content="{local:Text Ru='При сворачивании скрывать в области уведомлений', En='Minimize to notification area'}" Click="Preferences"/>
      <StackPanel Orientation="Horizontal" Margin="0,10">
@@ -130,7 +132,7 @@
      </StackPanel>
      <Button x:Name="ClearPolicies" HorizontalAlignment="Left" Click="RemovePolicies" Content="{local:Text Ru='Снять все ограничения NetMonitor', En='Remove all NetMonitor policies'}"/>
      <TextBlock Margin="0,16,0,10" FontWeight="SemiBold" FontSize="17" Text="{local:Text Ru='Как работает учёт', En='How monitoring works'}"/>
-     <TextBlock TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource Muted}" Text="{local:Text Ru='Локальный трафик определяется по частным, групповым и локальным IP-адресам. Остальной трафик считается внешним. При VPN возможен повторный учёт. Показатели могут отличаться от данных провайдера.&#10;&#10;Статистика и пороги уведомлений сбрасываются при выходе. Порог учитывает сумму приёма и отдачи. Очистите поле и сохраните, чтобы отключить уведомление.&#10;&#10;Правила Windows действуют для всех пользователей и сохраняются после выхода. Для снятия правила выберите «Без ограничений» и нажмите «Применить». Полная блокировка затрагивает и локальную сеть.', En='Private, multicast and local addresses count as local. Other traffic counts as external. VPN traffic may be counted twice. Totals can differ from ISP reports.&#10;&#10;Session statistics and alerts reset on exit. Alerts count both received and sent bytes. Clear the field and save to disable an alert.&#10;&#10;Windows policies affect all users and remain active after exit. Select Unlimited and click Apply to remove a rule. Blocking also affects LAN connections.'}"/>
+     <TextBlock TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource Muted}" Text="{local:Text Ru='Лимиты отдачи задаются через QoS. VPN и настройки сети могут помешать их применению. Знак ⚠ означает превышение по замерам за 5 секунд.&#10;&#10;Локальный трафик определяется по частным, групповым и локальным IP-адресам. Остальной трафик считается внешним. При VPN возможен повторный учёт. Показатели могут отличаться от данных провайдера.&#10;&#10;Статистика и пороги уведомлений сбрасываются при выходе. Порог учитывает сумму приёма и отдачи. Очистите поле и сохраните, чтобы отключить уведомление.&#10;&#10;Правила Windows действуют для всех пользователей и сохраняются после выхода. Для снятия правила выберите «Без ограничений» и нажмите «Применить». Полная блокировка затрагивает и локальную сеть.', En='QoS limits may be ineffective on VPNs and some networks. A ⚠ indicates a measured overrun over 5 seconds.&#10;&#10;Private, multicast and local addresses count as local. Other traffic counts as external. VPN traffic may be counted twice. Totals can differ from ISP reports.&#10;&#10;Session statistics and alerts reset on exit. Alerts count both received and sent bytes. Clear the field and save to disable an alert.&#10;&#10;Windows policies affect all users and remain active after exit. Select Unlimited and click Apply to remove a rule. Blocking also affects LAN connections.'}"/>
     </StackPanel></ScrollViewer>
    </Border>
   </Grid>

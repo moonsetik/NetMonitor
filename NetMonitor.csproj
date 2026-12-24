@@ -6,13 +6,14 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\NetMonitor.ico</ApplicationIcon>
     <Product>NetMonitor</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Nullable>enable</Nullable>
-    <DefaultItemExcludes>$(DefaultItemExcludes);.sdk/**;dist/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);.sdk/**;dist/**;artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\NetMonitor.ico" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
     <PackageReference Include="PDFsharp" Version="6.2.2" />
   </ItemGroup>
 </Project>
